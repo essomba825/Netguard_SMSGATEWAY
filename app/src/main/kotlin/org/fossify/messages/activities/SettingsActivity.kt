@@ -1,4 +1,4 @@
-package org.fossify.messages.activities
+﻿package org.fossify.messages.activities
 
 import android.content.Intent
 import android.os.Bundle
@@ -45,12 +45,20 @@ import org.fossify.messages.helpers.FILE_SIZE_2_MB
 import org.fossify.messages.helpers.FILE_SIZE_300_KB
 import org.fossify.messages.helpers.FILE_SIZE_600_KB
 import org.fossify.messages.helpers.FILE_SIZE_NONE
+import org.fossify.messages.helpers.GatewayApiUrl
 import org.fossify.messages.helpers.LOCK_SCREEN_NOTHING
 import org.fossify.messages.helpers.LOCK_SCREEN_SENDER
 import org.fossify.messages.helpers.LOCK_SCREEN_SENDER_MESSAGE
 import org.fossify.messages.helpers.MessagesImporter
 import org.fossify.messages.helpers.refreshConversations
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.IOException
+import java.net.MalformedURLException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.UUID
 import kotlin.system.exitProcess
 
 class SettingsActivity : SimpleActivity() {
@@ -65,14 +73,12 @@ class SettingsActivity : SimpleActivity() {
             add("application/octet-stream")
         }
     }
-
     private val getContent =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 MessagesImporter(this).importMessages(uri)
             }
         }
-
     private var exportMessagesDialog: ExportMessagesDialog? = null
 
     private val saveDocument =
@@ -122,6 +128,7 @@ class SettingsActivity : SimpleActivity() {
         setupAppPasswordProtection()
         setupMessagesExport()
         setupMessagesImport()
+        setupGatewaySettings()
         updateTextColors(binding.settingsNestedScrollview)
 
         if (
@@ -157,6 +164,221 @@ class SettingsActivity : SimpleActivity() {
             getContent.launch(messageImportFileTypes.toTypedArray())
         }
     }
+
+    private fun setupGatewaySettings() {
+        val prefs = getSharedPreferences("gateway_prefs", android.content.Context.MODE_PRIVATE)
+        binding.settingsGatewayEnabled.isChecked = prefs.getBoolean("gateway_enabled", false)
+        val configuredServerUrl = org.fossify.messages.services.GatewaySyncService.getConfiguredServerUrl(prefs)
+        binding.settingsGatewayServerSummary.text = if (prefs.getString("api_token", "").isNullOrBlank()) {
+            getString(R.string.gateway_not_connected)
+        } else {
+            getString(R.string.gateway_connected_to_server, configuredServerUrl)
+        }
+
+        binding.settingsGatewayHolder.setOnClickListener {
+            binding.settingsGatewayEnabled.toggle()
+            val isEnabled = binding.settingsGatewayEnabled.isChecked
+            prefs.edit().putBoolean("gateway_enabled", isEnabled).apply()
+
+            setGatewaySyncServiceEnabled(isEnabled)
+        }
+
+        binding.settingsGatewayConfigureHolder.setOnClickListener {
+            val dialogView = android.view.LayoutInflater.from(this).inflate(org.fossify.messages.R.layout.dialog_gateway_config, null)
+            val serverInput = dialogView.findViewById<android.widget.EditText>(org.fossify.messages.R.id.gateway_server_url)
+            val emailInput = dialogView.findViewById<android.widget.EditText>(org.fossify.messages.R.id.gateway_login_email)
+            val passwordInput = dialogView.findViewById<android.widget.EditText>(org.fossify.messages.R.id.gateway_login_password)
+            val localServerBtn = dialogView.findViewById<android.widget.Button>(org.fossify.messages.R.id.btn_gateway_local_server)
+            val productionServerBtn = dialogView.findViewById<android.widget.Button>(org.fossify.messages.R.id.btn_gateway_production_server)
+
+            serverInput.setText(configuredServerUrl)
+
+            localServerBtn.setOnClickListener {
+                serverInput.setText(org.fossify.messages.services.GatewaySyncService.LOCAL_URL)
+            }
+            productionServerBtn.setOnClickListener {
+                serverInput.setText(org.fossify.messages.services.GatewaySyncService.DEFAULT_URL)
+            }
+
+            val gatewayDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.gateway_configuration_title)
+                .setView(dialogView)
+                .setPositiveButton(R.string.gateway_login_button, null)
+                .setNegativeButton(R.string.gateway_cancel, null)
+                .create()
+
+            gatewayDialog.setOnShowListener {
+                val loginButton = gatewayDialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                loginButton.setOnClickListener {
+                    val serverUrl = serverInput.text.toString().trim()
+                    val email = emailInput.text.toString().trim()
+                    val password = passwordInput.text.toString()
+                    if (serverUrl.isBlank()) {
+                        toast(R.string.gateway_server_url_required)
+                    } else if (!isSecureGatewayUrl(serverUrl)) {
+                        toast(R.string.gateway_https_required)
+                    } else if (email.isBlank()) {
+                        toast(R.string.gateway_login_email_required)
+                    } else if (password.isBlank()) {
+                        toast(R.string.gateway_login_password_required)
+                    } else {
+                        val registrationId = prefs.getString("gateway_registration_id", null)
+                            ?: UUID.randomUUID().toString().also {
+                                prefs.edit().putString("gateway_registration_id", it).apply()
+                            }
+                        passwordInput.text.clear()
+                        loginButton.isEnabled = false
+                        loginButton.setText(R.string.gateway_connecting)
+
+                        ensureBackgroundThread {
+                            try {
+                                val token = loginAndRegisterGateway(
+                                    serverUrl = serverUrl,
+                                    email = email,
+                                    password = password,
+                                    registrationId = registrationId,
+                                )
+                                runOnUiThread {
+                                    prefs.edit()
+                                        .putString("server_url", serverUrl)
+                                        .putString("api_token", token)
+                                        .putBoolean("gateway_enabled", true)
+                                        .apply()
+                                    binding.settingsGatewayServerSummary.text =
+                                        getString(R.string.gateway_connected_to_server, serverUrl)
+                                    binding.settingsGatewayEnabled.isChecked = true
+                                    setGatewaySyncServiceEnabled(true)
+                                    toast(R.string.gateway_configuration_saved)
+                                    gatewayDialog.dismiss()
+                                }
+                            } catch (e: GatewaySetupHttpException) {
+                                runOnUiThread {
+                                    loginButton.isEnabled = true
+                                    loginButton.setText(R.string.gateway_login_button)
+                                    val message = when {
+                                        e.stage == GatewaySetupStage.LOGIN && e.statusCode in 400..401 ->
+                                            getString(R.string.gateway_login_invalid)
+                                        e.stage == GatewaySetupStage.LOGIN && e.statusCode == 404 ->
+                                            getString(R.string.gateway_login_endpoint_not_found)
+                                        e.stage == GatewaySetupStage.REGISTRATION && e.statusCode == 403 ->
+                                            getString(R.string.gateway_login_admin_required)
+                                        else -> getString(R.string.gateway_setup_http_error, e.statusCode)
+                                    }
+                                    toast(message)
+                                }
+                            } catch (e: IOException) {
+                                runOnUiThread {
+                                    loginButton.isEnabled = true
+                                    loginButton.setText(R.string.gateway_login_button)
+                                    toast(getString(R.string.gateway_setup_connection_error, e.message ?: ""))
+                                }
+                            } catch (e: JSONException) {
+                                runOnUiThread {
+                                    loginButton.isEnabled = true
+                                    loginButton.setText(R.string.gateway_login_button)
+                                    toast(getString(R.string.gateway_setup_connection_error, "Invalid server response"))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            gatewayDialog.show()
+        }
+    }
+
+    private fun loginAndRegisterGateway(
+        serverUrl: String,
+        email: String,
+        password: String,
+        registrationId: String,
+    ): String {
+        val loginResponse = postGatewayJson(
+            serverUrl = serverUrl,
+            path = "api/v1/auth/login/",
+            payload = JSONObject().put("email", email).put("password", password),
+            stage = GatewaySetupStage.LOGIN,
+        )
+        val accessToken = loginResponse.optString("access")
+        if (accessToken.isBlank()) {
+            throw JSONException("Login response did not contain an access token")
+        }
+
+        val registrationResponse = postGatewayJson(
+            serverUrl = serverUrl,
+            path = "api/v1/communications/gateway/register/",
+            payload = JSONObject()
+                .put("registration_id", registrationId)
+                .put("name", "Gateway Mobile (${android.os.Build.MODEL})")
+                .put("phone_number", ""),
+            bearerToken = accessToken,
+            stage = GatewaySetupStage.REGISTRATION,
+        )
+        return registrationResponse.optString("api_token").takeIf(String::isNotBlank)
+            ?: throw JSONException("Gateway registration response did not contain a token")
+    }
+
+    private fun postGatewayJson(
+        serverUrl: String,
+        path: String,
+        payload: JSONObject,
+        bearerToken: String? = null,
+        stage: GatewaySetupStage,
+    ): JSONObject {
+        val connection = GatewayApiUrl.build(serverUrl, path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("Accept", "application/json")
+            bearerToken?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 10_000
+            connection.doOutput = true
+            connection.outputStream.bufferedWriter().use { it.write(payload.toString()) }
+
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) {
+                throw GatewaySetupHttpException(responseCode, stage)
+            }
+            return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun isSecureGatewayUrl(serverUrl: String): Boolean {
+        val url = try {
+            URL(serverUrl)
+        } catch (_: MalformedURLException) {
+            return false
+        }
+        if (url.protocol.equals("https", ignoreCase = true)) return true
+        return url.protocol.equals("http", ignoreCase = true) &&
+            url.host.lowercase(Locale.ROOT) in setOf("10.0.2.2", "localhost", "127.0.0.1")
+    }
+
+    private fun setGatewaySyncServiceEnabled(enabled: Boolean) {
+        val intent = Intent(this, org.fossify.messages.services.GatewaySyncService::class.java)
+        if (enabled) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } else {
+            stopService(intent)
+        }
+    }
+
+    private enum class GatewaySetupStage {
+        LOGIN,
+        REGISTRATION
+    }
+
+    private class GatewaySetupHttpException(
+        val statusCode: Int,
+        val stage: GatewaySetupStage,
+    ) : IOException()
 
     override fun onPause() {
         super.onPause()

@@ -17,6 +17,7 @@ import org.fossify.messages.extensions.getThreadId
 import org.fossify.messages.extensions.messagesDB
 import org.fossify.messages.extensions.messagingUtils
 import org.fossify.messages.extensions.notificationHelper
+import org.fossify.messages.helpers.GatewayOutboundSmsSync
 import org.fossify.messages.helpers.refreshConversations
 import org.fossify.messages.helpers.refreshMessages
 
@@ -25,17 +26,16 @@ class SmsStatusSentReceiver : SendStatusReceiver() {
 
     override fun updateAndroidDatabase(context: Context, intent: Intent, receiverResultCode: Int) {
         val messageUri: Uri? = intent.data
-        val resultCode = resultCode
         val messagingUtils = context.messagingUtils
 
-        val type = if (resultCode == Activity.RESULT_OK) {
+        val type = if (receiverResultCode == Activity.RESULT_OK) {
             Sms.MESSAGE_TYPE_SENT
         } else {
             Sms.MESSAGE_TYPE_FAILED
         }
         messagingUtils.updateSmsMessageSendingStatus(messageUri, type)
         messagingUtils.maybeShowErrorToast(
-            resultCode = resultCode,
+            resultCode = receiverResultCode,
             errorCode = intent.getIntExtra(EXTRA_ERROR_CODE, NO_ERROR_CODE)
         )
     }
@@ -44,18 +44,23 @@ class SmsStatusSentReceiver : SendStatusReceiver() {
         val messageUri = intent.data
         if (messageUri != null) {
             val messageId = messageUri.lastPathSegment?.toLong() ?: 0L
-            ensureBackgroundThread {
-                val type = if (receiverResultCode == Activity.RESULT_OK) {
-                    Sms.MESSAGE_TYPE_SENT
-                } else {
-                    showSendingFailedNotification(context, messageId)
-                    Sms.MESSAGE_TYPE_FAILED
-                }
-
-                context.messagesDB.updateType(messageId, type)
-                refreshMessages()
-                refreshConversations()
+            val type = if (receiverResultCode == Activity.RESULT_OK) {
+                Sms.MESSAGE_TYPE_SENT
+            } else {
+                showSendingFailedNotification(context, messageId)
+                Sms.MESSAGE_TYPE_FAILED
             }
+
+            context.messagesDB.updateType(messageId, type)
+            GatewayOutboundSmsSync.handleSmsPartResult(
+                context = context,
+                messageUri = messageUri,
+                resultCode = receiverResultCode,
+                partIndex = intent.getIntExtra(EXTRA_SMS_PART_INDEX, 0),
+                partCount = intent.getIntExtra(EXTRA_SMS_PART_COUNT, 1)
+            )
+            refreshMessages()
+            refreshConversations()
         }
     }
 

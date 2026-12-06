@@ -1,5 +1,7 @@
 package org.fossify.messages.adapters
 
+import android.content.Context
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
@@ -76,6 +78,7 @@ import org.fossify.messages.helpers.THREAD_RECEIVED_MESSAGE
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_ERROR
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_SENDING
+import org.fossify.messages.helpers.GatewaySyncState
 import org.fossify.messages.helpers.THREAD_SENT_MESSAGE_SENT
 import org.fossify.messages.helpers.generateStableId
 import org.fossify.messages.helpers.setupDocumentPreview
@@ -385,6 +388,55 @@ class ThreadAdapter(
             } else {
                 setupSentMessageView(messageBinding = this, message = message)
             }
+
+            val prefs = activity.getSharedPreferences("gateway_prefs", Context.MODE_PRIVATE)
+            val isGatewayEnabled = prefs.getBoolean("gateway_enabled", false)
+            if (isGatewayEnabled) {
+                val syncedHashes = prefs.getStringSet(GatewaySyncState.SYNCED_KEY, emptySet()) ?: emptySet()
+                val failedHashes = prefs.getStringSet(GatewaySyncState.FAILED_KEY, emptySet()) ?: emptySet()
+                val pendingHashes = prefs.getStringSet(GatewaySyncState.PENDING_KEY, emptySet()) ?: emptySet()
+                val msgHash = GatewaySyncState.messageKey(message.senderPhoneNumber, message.body)
+                val legacyMsgHash = "${message.senderPhoneNumber}:${message.body.hashCode()}"
+                val messageId = message.id.toString()
+                val isSynced = syncedHashes.contains(msgHash) || syncedHashes.contains(legacyMsgHash) || syncedHashes.contains(messageId)
+                val isFailed = failedHashes.contains(msgHash) || failedHashes.contains(legacyMsgHash) || failedHashes.contains(messageId)
+                val isPending = pendingHashes.contains(msgHash) || pendingHashes.contains(messageId)
+
+                when {
+                    isSynced -> {
+                        threadMessageNetguardSync.beVisible()
+                        threadMessageNetguardSync.text = "⚡ Synchronisé NetGuard"
+                        threadMessageNetguardSync.setTextColor(android.graphics.Color.parseColor("#10B981"))
+                        threadMessageNetguardSync.setBackgroundResource(R.drawable.bg_netguard_sync_pill)
+                    }
+                    isFailed -> {
+                        threadMessageNetguardSync.beVisible()
+                        val failureReason = GatewaySyncState.getFailureReason(activity, messageId)
+                        threadMessageNetguardSync.text = when {
+                            failureReason?.startsWith("DJANGO_HTTP:") == true ->
+                                activity.getString(
+                                    R.string.gateway_sync_django_rejected,
+                                    failureReason.substringAfter(':')
+                                )
+                            failureReason?.startsWith("SMS_SEND_FAILED:") == true ->
+                                activity.getString(R.string.gateway_sync_sms_send_failed)
+                            else -> activity.getString(R.string.gateway_sync_failed)
+                        }
+                        threadMessageNetguardSync.setTextColor(android.graphics.Color.parseColor("#EF4444"))
+                        threadMessageNetguardSync.setBackgroundResource(R.drawable.bg_netguard_unsync_pill)
+                    }
+                    isPending -> {
+                        threadMessageNetguardSync.beVisible()
+                        threadMessageNetguardSync.text = "⏳ En attente envoi…"
+                        threadMessageNetguardSync.setTextColor(android.graphics.Color.parseColor("#F59E0B"))
+                        threadMessageNetguardSync.setBackgroundResource(R.drawable.bg_netguard_pending_pill)
+                    }
+                    else -> threadMessageNetguardSync.beGone()
+                }
+            } else {
+                threadMessageNetguardSync.beGone()
+            }
+
 
             if (message.attachment?.attachments?.isNotEmpty() == true) {
                 threadMessageAttachmentsHolder.beVisible()

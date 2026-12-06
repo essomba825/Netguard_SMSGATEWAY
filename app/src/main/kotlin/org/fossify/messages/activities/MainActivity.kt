@@ -110,6 +110,7 @@ class MainActivity : SimpleActivity() {
         super.onResume()
         updateMenuColors()
         refreshMenuItems()
+        updateGatewayStatus()
 
         getOrCreateConversationsAdapter().apply {
             if (storedTextColor != getProperTextColor()) {
@@ -133,6 +134,22 @@ class MainActivity : SimpleActivity() {
         binding.conversationsProgressBar.setIndicatorColor(properPrimaryColor)
         binding.conversationsProgressBar.trackColor = properPrimaryColor.adjustAlpha(LOWER_ALPHA)
         checkShortcut()
+    }
+
+    private fun updateGatewayStatus() {
+        val prefs = getSharedPreferences("gateway_prefs", MODE_PRIVATE)
+        val gatewayEnabled = prefs.getBoolean("gateway_enabled", false)
+        val isConnected = !prefs.getString("api_token", "").isNullOrBlank()
+        val status = when {
+            isConnected && gatewayEnabled -> R.string.netguard_home_gateway_active
+            isConnected -> R.string.netguard_home_gateway_paused
+            else -> R.string.netguard_home_gateway_inactive
+        }
+        binding.homeGatewayStatus.setText(status)
+        binding.homeGatewayStatus.isSelected = isConnected && gatewayEnabled
+        binding.homeGatewayConfigure.setOnClickListener {
+            launchSettings()
+        }
     }
 
     override fun onPause() {
@@ -664,7 +681,7 @@ class MainActivity : SimpleActivity() {
         }
 
         startAboutActivity(
-            appNameId = R.string.app_name,
+            appNameId = R.string.app_launcher_name,
             licenseMask = licenses,
             versionName = BuildConfig.VERSION_NAME,
             faqItems = faqItems,

@@ -82,7 +82,7 @@ class SmsSender(val app: Application) {
                 PendingIntent.getBroadcast(
                     app,
                     partId,
-                    getSendStatusIntent(messageUri, subId),
+                    getSendStatusIntent(messageUri, subId, i, messageCount),
                     flags
                 )
             )
@@ -109,9 +109,16 @@ class SmsSender(val app: Application) {
         }
     }
 
-    private fun getSendStatusIntent(requestUri: Uri, subId: Int): Intent {
+    private fun getSendStatusIntent(
+        requestUri: Uri,
+        subId: Int,
+        partIndex: Int,
+        partCount: Int
+    ): Intent {
         val intent = Intent(SendStatusReceiver.SMS_SENT_ACTION, requestUri, app, SmsStatusSentReceiver::class.java)
         intent.putExtra(SendStatusReceiver.EXTRA_SUB_ID, subId)
+        intent.putExtra(SendStatusReceiver.EXTRA_SMS_PART_INDEX, partIndex)
+        intent.putExtra(SendStatusReceiver.EXTRA_SMS_PART_COUNT, partCount)
         return intent
     }
 

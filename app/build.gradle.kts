@@ -29,8 +29,8 @@ base {
 }
 
 android {
-    compileSdk = project.libs.versions.app.build.compileSDKVersion.get().toInt()
 
+    compileSdk = 36
     defaultConfig {
         applicationId = project.property("APP_ID").toString()
         minSdk = project.libs.versions.app.build.minimumSDK.get().toInt()
@@ -125,6 +125,7 @@ android {
         baseline = file("lint-baseline.xml")
         lintConfig = rootProject.file("lint.xml")
     }
+    compileSdkMinor = 1
 
     bundle {
         language {
@@ -154,4 +155,5 @@ dependencies {
     implementation(libs.bundles.room)
     ksp(libs.androidx.room.compiler)
     detektPlugins(libs.compose.detekt)
+    testImplementation("junit:junit:4.13.2")
 }

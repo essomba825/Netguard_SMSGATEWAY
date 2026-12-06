@@ -143,6 +143,10 @@ class SmsReceiver : BroadcastReceiver() {
 
         refreshMessages()
         refreshConversations()
+
+        // ── Bug fix #3: fire notification with sound IMMEDIATELY ──────────
+        // Do this BEFORE the gateway sync so the user hears the alert right
+        // away — regardless of whether Django is reachable.
         context.showReceivedMessageNotification(
             messageId = newMessageId,
             isMms = false,
@@ -152,5 +156,17 @@ class SmsReceiver : BroadcastReceiver() {
             threadId = threadId,
             bitmap = bitmap
         )
+
+        // --- NetGuard Gateway Integration (synchrone dans le thread goAsync avant pending.finish) ---
+        org.fossify.messages.helpers.GatewayInboundSync.syncInboundSms(
+            context = context,
+            senderPhone = address,
+            messageBody = body,
+            localMessageId = newMessageId
+        )
+        // -------------------------------------------------------------------------------------------
     }
 }
+
+
+

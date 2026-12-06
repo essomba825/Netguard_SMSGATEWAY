@@ -1,7 +1,11 @@
 package org.fossify.messages.adapters
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Parcelable
 import android.util.TypedValue
 import android.view.View
@@ -9,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 import com.qtalk.recyclerviewfastscroller.RecyclerViewFastScroller
 import org.fossify.commons.adapters.MyRecyclerViewListAdapter
@@ -27,6 +32,7 @@ import org.fossify.messages.databinding.ItemConversationBinding
 import org.fossify.messages.extensions.config
 import org.fossify.messages.extensions.getAllDrafts
 import org.fossify.messages.models.Conversation
+import org.fossify.messages.R
 
 @Suppress("LeakingThis")
 abstract class BaseConversationsAdapter(
@@ -143,6 +149,7 @@ abstract class BaseConversationsAdapter(
     private fun setupView(view: View, conversation: Conversation) {
         ItemConversationBinding.bind(view).apply {
             root.setupViewBackground(activity)
+            conversationFrame.setBackgroundResource(R.drawable.bg_netguard_conversation_card)
             val smsDraft = drafts[conversation.threadId]
             draftIndicator.beVisibleIf(!smsDraft.isNullOrEmpty())
             draftIndicator.setTextColor(properPrimaryColor)
@@ -192,19 +199,36 @@ abstract class BaseConversationsAdapter(
             }
 
             setupBadgeCount(unreadCountBadge, isUnread, conversation.unreadCount)
-            // at group conversations we use an icon as the placeholder, not any letter
-            val placeholder = if (conversation.isGroupConversation) {
-                SimpleContactsHelper(activity).getColoredGroupIcon(conversation.title)
-            } else {
-                null
-            }
-
             SimpleContactsHelper(activity).loadContactImage(
                 path = conversation.photoUri,
                 imageView = conversationImage,
                 placeholderName = conversation.title,
-                placeholderImage = placeholder
+                placeholderImage = createConversationPlaceholder(conversation.title)
             )
+        }
+    }
+
+    private fun createConversationPlaceholder(name: String): Drawable {
+        val avatarColors = intArrayOf(
+            Color.rgb(168, 85, 247),
+            Color.rgb(255, 190, 38),
+            Color.rgb(236, 91, 166),
+            Color.rgb(56, 189, 218),
+            Color.rgb(255, 137, 52),
+            Color.rgb(38, 166, 154)
+        )
+        val colorIndex = Math.floorMod(name.hashCode(), avatarColors.size)
+        val avatarBackground = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(avatarColors[colorIndex])
+        }
+        val silhouette = requireNotNull(
+            ContextCompat.getDrawable(activity, R.drawable.ic_person_silhouette)
+        ).mutate()
+        val iconInset = (12 * activity.resources.displayMetrics.density).toInt()
+
+        return LayerDrawable(arrayOf(avatarBackground, silhouette)).apply {
+            setLayerInset(1, iconInset, iconInset, iconInset, iconInset)
         }
     }
 

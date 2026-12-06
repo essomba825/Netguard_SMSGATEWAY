@@ -13,10 +13,15 @@ abstract class SendStatusReceiver : BroadcastReceiver() {
     abstract fun updateAppDatabase(context: Context, intent: Intent, receiverResultCode: Int)
 
     override fun onReceive(context: Context, intent: Intent) {
-        val resultCode = resultCode
+        val receiverResultCode = resultCode
+        val pendingResult = goAsync()
         ensureBackgroundThread {
-            updateAndroidDatabase(context, intent, resultCode)
-            updateAppDatabase(context, intent, resultCode)
+            try {
+                updateAndroidDatabase(context, intent, receiverResultCode)
+                updateAppDatabase(context, intent, receiverResultCode)
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
@@ -27,6 +32,8 @@ abstract class SendStatusReceiver : BroadcastReceiver() {
         // Defined by platform, but no constant provided. See docs for SmsManager.sendTextMessage.
         const val EXTRA_ERROR_CODE = "errorCode"
         const val EXTRA_SUB_ID = "subId"
+        const val EXTRA_SMS_PART_INDEX = "smsPartIndex"
+        const val EXTRA_SMS_PART_COUNT = "smsPartCount"
 
         const val NO_ERROR_CODE = -1
     }

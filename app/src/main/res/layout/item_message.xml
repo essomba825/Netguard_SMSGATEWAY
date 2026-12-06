@@ -65,5 +65,25 @@
             android:textSize="@dimen/normal_text_size"
             tools:drawableEndCompat="@drawable/scheduled_message_icon"
             tools:text="Message content" />
+
+        <TextView
+            android:id="@+id/thread_message_netguard_sync"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_below="@+id/thread_message_body"
+            android:layout_toEndOf="@id/thread_message_sender_photo"
+            android:layout_marginTop="3dp"
+            android:layout_marginBottom="4dp"
+            android:background="@drawable/bg_netguard_sync_pill"
+            android:text="⚡ Synchronisé NetGuard"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:visibility="gone"
+            tools:visibility="visible"
+            tools:text="⚡ Synchronisé NetGuard"
+            tools:textColor="#10B981" />
     </RelativeLayout>
+
 </androidx.constraintlayout.widget.ConstraintLayout>
